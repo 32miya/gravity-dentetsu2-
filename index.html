@@ -723,8 +723,13 @@ function commit(){
 function toast(text,to){ state.toast={seq:(state.toast?.seq||0)+1,items:Array.isArray(text)?text:[{t:text,to:to||null}]}; }
 function cutin(img,p,ttl,amt,good,priv,opt){ const c=state.cutin||{n:0,items:[]}; c.n++; c.items=[...c.items.slice(-15),Object.assign({id:c.n,pid:priv&&p?p.id:null,img,who:p?p.name:'',col:p?p.color:'#888',ttl,amt:amt||0,good:!!good},opt||{})]; state.cutin=c; const it=c.items[c.items.length-1]; cutEnd=Math.max(cutEnd,Date.now())+cutEst(it); }
 let cutEnd=0;
-function cutEst(it){ if(window.__nocutwait) return 0; if(it.pause) return it.pause; if(it.big) return (it.dur||2200)+400; if(SMALL_CUT.has(it.img)) return 900; return (it.dur||1600)+330; }
+function cutEst(it){ if(window.__nocutwait) return 0; if(it.pause) return it.pause; if(it.big) return (it.dur||2200)+400; if(SMALL_CUT.has(it.img)||it.mini) return 900; return (it.dur||1600)+330; }
 function afterCuts(fn,min){ const w=Math.max(min||0, cutEnd-Date.now()+300); return setTimeout(fn,w); }
+// 決算画面：自動で進むまで長めに表示。全員がOKを押すか時間切れで次へ
+const SETTLE_SHOW=20000; let settleTm=null, settleFn=null;
+function waitSettle(fn,ms){ settleFn=fn; state.settleOk=[]; state.settleAt=Date.now(); clearTimeout(settleTm); settleTm=afterCuts(()=>{ const f=settleFn; settleFn=null; if(f) f(); },ms); }
+function settleOk(p){ if(!settleFn||state.phase!=='settle') return; state.settleOk=state.settleOk||[]; if(!state.settleOk.includes(p.id)) state.settleOk.push(p.id);
+  const humans=active().filter(x=>!x.cpu); if(humans.every(x=>state.settleOk.includes(x.id))){ clearTimeout(settleTm); const f=settleFn; settleFn=null; afterCuts(f,600); } else commit(); }
 function cutPause(ms){ cutin('',null,'',0,true,false,{pause:ms}); }
 function regionOf(i){ const s=ST[i]; if(!s) return 'kanto'; const la=s.la, lo=s.lo;
   if(la>=41.4) return 'hokkaido'; if(lo<131.8||la<32) return 'kyushu'; if(la>=37.0&&lo>=139.5) return 'tohoku';
@@ -781,6 +786,7 @@ function act(pid,a,v){
   else if(a==='shopbuy' && state.phase==='shop') shopBuy(p,v);
   else if(a==='endshop' && state.phase==='shop') endTurn();
   else if(a==='buy' && state.phase==='buy') doBuy(p,v);
+  else if(a==='settleok' && state.phase==='settle') settleOk(p);
   else if(a==='endbuy' && state.phase==='buy') endTurn();
   else if(a==='steal' && state.phase==='steal') doStealRoll(p);
   else if(a==='stealbuy' && state.phase==='stealbuy') doStealBuy(p,v);
@@ -802,26 +808,26 @@ function doStealBuy(p,k){
   const s=p.pos, pr=ST[s].props[k], o=ownerOf(s,k), op=o&&P(o);
   if(!pr || !op || o===p.id || p.money<pr.price) return;
   p.money-=pr.price; op.money+=pr.price; state.owners[pkey(s,k)]=p.id; titleCheck();
-  cutin('steal',p,`${esc(op.name)}の<br>${ST[s].n}独占を崩した！`,0,true); toast(`💥 ${p.name} が ${ST[s].n} の「${esc(pr.nm)}」を買い取り！<br>${esc(op.name)} の👑独占が崩れた`);
+  cutin('steal',p,`${esc(op.name)}の<br>${ST[s].n}独占を崩した！`,-pr.price,true); cutin('ui2/stolen',op,`「${esc(pr.nm)}」を<br>${esc(p.name)}に買い取られた`,pr.price,false); toast(`💥 ${p.name} が ${ST[s].n} の「${esc(pr.nm)}」を買い取り！<br>${esc(op.name)} の👑独占が崩れた`);
   addChat('💥','#888',`${p.name} が ${op.name} から ${ST[s].n}「${pr.nm}」を${yen(pr.price)}で買い取り、独占を崩した`);
   commit(); setTimeout(endTurn,2200);
 }
 function shopBuy(p,k){ const c=CARDS[k]; p.cards=p.cards||[]; const pr=c&&cardPrice(p,k); if(!c||p.cards.length>=CARD_MAX||p.money<pr) return;
   p.money-=pr; p.cards.push(k); cutin('ui/buy',p,`${c.n}<br>を購入！`,-pr,true); addChat('🃏','#888',`${p.name} が ${c.n} を購入`); commit(); }
 function useCard(p,v){ const i=v&&v.i, k=(p.cards||[])[i], c=CARDS[k]; if(!c||c.passive||p.usedCard) return;
-  const done=(txt,img)=>{ p.cards.splice(i,1); p.usedCard=true; toast(`${c.ic} ${p.name} が${c.n}を使った！<br>${txt}`); addChat(c.ic,'#888',`${p.name}：${c.n}（${strip(txt)}）`); cutin(img||'ui2/card',p,`${c.n}<br>発動！`,0,true); commit(); };
+  const done=(txt,img,amt)=>{ p.cards.splice(i,1); p.usedCard=true; toast(`${c.ic} ${p.name} が${c.n}を使った！<br>${txt}`); addChat(c.ic,'#888',`${p.name}：${c.n}（${strip(txt)}）`); cutin(img||'ui2/card',p,`${c.n}<br>発動！`,amt||0,true); commit(); };
   if(k==='oharai'){ if(!state.binbo||state.binbo.pid!==p.id) return; const D=DD(); const cand=active().filter(x=>x!==p); if(!cand.length) return; const far=Math.max(...cand.map(x=>D[x.pos]??0)); const t=cand.filter(x=>(D[x.pos]??0)===far)[0];
     state.binbo={pid:t.id,moved:true,acted:-1}; done(`${BINBO_NAME}を ${t.name} に飛ばした！`,'ui2/b_broom'); cutin('binbo/front',t,`${BINBO_NAME}が<br>飛んできた！`,0,false); return; }
   if(k==='kyuko'){ p.diceN=2; return done('サイコロ2個で進む'); }
   if(k==='tokkyu'){ p.diceN=3; return done('サイコロ3個で進む'); }
   if(k==='yamawake'){ const top=state.players.filter(x=>x!==p).sort((a,b)=>b.money-a.money)[0]; if(!top||top.money<=0) return;
-    const amt=Math.round(top.money*0.1/100)*100; top.money-=amt; p.money+=amt; return done(`${top.name} から ${yen(amt)} もらった`); }
+    const amt=Math.round(top.money*0.1/100)*100; top.money-=amt; p.money+=amt; done(`${top.name} から ${yen(amt)} もらった`,null,amt); cutin('ui2/stolen',top,`${esc(p.name)}に<br>山分けされた！`,-amt,false); commit(); return; }
   if(k==='ashidome'){ const t=P(v.t); if(!t||t===p) return; t.rest=1; return done(`${t.name} は次の手番がお休み`); }
   if(k==='buttobi'){ const cands=ST.filter(x=>x.kind==='st'&&x.tier>0&&x.i!==p.pos&&x.i!==state.dest); const to=cands[Math.floor(Math.random()*cands.length)];
     p.pos=to.i; p.trail=[to.i]; return done(`${to.n} へワープ！`); }
   if(k==='baishu'){ const [st,kk]=String(v.t||'').split('-').map(Number); const pr=ST[st]&&ST[st].props[kk], o=pr&&ownerOf(st,kk), op=o&&P(o);
     if(!pr||!op||o===p.id||assets(op)<=assets(p)) return; const half=Math.round(pr.price/2); if(p.money<half) return;
-    p.money-=half; op.money+=half; state.owners[pkey(st,kk)]=p.id; titleCheck(); done(`${op.name} の ${ST[st].n}「${pr.nm}」を ${yen(half)} で買収`); cutin('ui2/stolen',op,`「${esc(pr.nm)}」を<br>${esc(p.name)}に買収された！`,0,false); commit(); return; }
+    p.money-=half; op.money+=half; state.owners[pkey(st,kk)]=p.id; titleCheck(); done(`${op.name} の ${ST[st].n}「${pr.nm}」を ${yen(half)} で買収`,null,-half); cutin('ui2/stolen',op,`「${esc(pr.nm)}」を<br>${esc(p.name)}に買収された！`,half,false); commit(); return; }
 }
 function doRoll(p){
   const nd=p.diceN||(p.express?2:1); p.express=false; p.diceN=0;
@@ -964,7 +970,7 @@ function afterMove(){
     const m=state.moves[p.id]; if(!m||m.dir===0||p.finished) continue;
     const s=p.pos, mono=monopolist(s), paid={};
     for(const k of pidx(s)){ const o=ownerOf(s,k); if(o && o!==p.id){ paid[o]=(paid[o]||0)+r100(ST[s].props[k].price*0.05*(mono===o?2:1)*econ()); } }
-    for(const o in paid){ const op=P(o); p.money-=paid[o]; if(op) op.money+=paid[o]; cutin('ui/toll',p,`${op?esc(op.name):''}に<br>通行料`,-paid[o],false); lines.push(PL([p.id,o],`💸 ${p.name}→${op?op.name:'?'} 通行料${yen(paid[o])}`+(mono===o?'（独占2倍）':''))); }
+    for(const o in paid){ const op=P(o); p.money-=paid[o]; if(op) op.money+=paid[o]; cutin('ui/toll',p,`${op?esc(op.name):''}に<br>通行料`,-paid[o],false); if(op) cutin('ui2/coins',op,`${esc(p.name)}から<br>通行料`,paid[o],true,false,{mini:1}); lines.push(PL([p.id,o],`💸 ${p.name}→${op?op.name:'?'} 通行料${yen(paid[o])}`+(mono===o?'（独占2倍）':''))); }
   }
   for(const p of state.players){
     const m=state.moves[p.id]; if(!m||m.dir===0) continue; const k=ST[p.pos].ev;
@@ -1017,7 +1023,7 @@ function binboAct(p){
   const rf=(n<2?1:1.3-0.7*rk/(n-1))*(bb.king?1.5:1);           // 1位1.3倍 〜 最下位0.6倍
   const r=Math.random(), cards=p.cards||[];
   const mine=Object.keys(state.owners).filter(k=>state.owners[k]===p.id).map(k=>{ const [st,kk]=k.split('-').map(Number); return {k,st,pr:ST[st].props[kk]}; });
-  const say=(t,amt,chat)=>{ cutin(bb.king?'ui3/kb_rage':(-amt>A*0.12||/件を/.test(t)&&-amt>A*0.1)?'ui2/b_rage':'binbo/front',p,t,amt,false); addChat('👾','#888',chat); return true; };
+  const say=(t,amt,chat,asset)=>{ cutin(bb.king?'ui3/kb_rage':(-amt>A*0.12||/件を/.test(t)&&-amt>A*0.1)?'ui2/b_rage':'binbo/front',p,t,amt,false,false,asset?{asset:1}:null); addChat('👾','#888',chat); return true; };
   if(r>=0.97){ if(Math.random()<0.5 && cards.length<CARD_MAX){ const rare=['tokkyu','oharai','baishu','shinkansen'].filter(k=>CARDS[k]); const k=rare.length?rare[Math.floor(Math.random()*rare.length)]:CARD_KEYS[Math.floor(Math.random()*CARD_KEYS.length)];
       (p.cards=cards).push(k); cutin('ui3/b_gift',p,`${BINBO_NAME}が照れながら<br>${CARDS[k].n}をくれた！`,0,true,false,{fb:'binbo/front'}); addChat('👾','#888',`${BINBO_NAME}：${p.name} に ${CARDS[k].n} をプレゼント（気まぐれ）`); return true; }
     const amt=Math.max(1000,Math.round(A*0.05/100)*100); p.money+=amt; cutin('ui3/b_gift',p,`${BINBO_NAME}が照れながら<br>おこづかいをくれた！`,amt,true,false,{fb:'binbo/front'}); addChat('👾','#888',`${BINBO_NAME}：${p.name} に ${yen(amt)} をプレゼント（気まぐれ）`); return true; }
@@ -1025,7 +1031,7 @@ function binboAct(p){
   if(r<0.35 && mine.length){ // 高い物件から勝手に手放す。資産が多いほど件数が増える
     const cnt=Math.max(1,Math.min(3,Math.round(A/40000*rf))); mine.sort((a,b)=>b.pr.price-a.pr.price); const sold=mine.slice(0,cnt);
     sold.forEach(x=>delete state.owners[x.k]); const tot=sold.reduce((a,x)=>a+x.pr.price,0);
-    return say(`${BINBO_NAME}が物件${sold.length}件を<br>勝手に手放した！`,-tot,`${BINBO_NAME}：${p.name} の ${sold.map(x=>ST[x.st].n+'「'+x.pr.nm+'」').join('、')} を勝手に手放した（−${yen(tot)}相当）`); }
+    return say(`${BINBO_NAME}が物件${sold.length}件を<br>勝手に手放した！`,-tot,`${BINBO_NAME}：${p.name} の ${sold.map(x=>ST[x.st].n+'「'+x.pr.nm+'」').join('、')} を勝手に手放した（総資産−${yen(tot)}、所持金は変わらず）`,true); }
   if(r<0.45 && cards.length){ const k=cards.splice(Math.floor(Math.random()*cards.length),1)[0];
     const amt=Math.round(A*0.02*rf/100)*100; p.money-=amt;
     return say(`${BINBO_NAME}が${CARDS[k].n}を捨てて<br>散財した！`,-amt,`${BINBO_NAME}：${p.name} の ${CARDS[k].n} を捨て、${yen(amt)} 散財`); }
@@ -1061,7 +1067,7 @@ function makeNews(){ if(state.news || Math.random()>0.45) return; const nextSett
   toast(`📰 臨時ニュース！<br>${nw.txt}<br>次の決算まで ${nw.eff}`); addChat('📰','#888',`臨時ニュース：${nw.txt}（次の決算まで${nw.eff}）`); }
 function endTurn(){
   if(state.goalsDone>=state.goalN && !state.finalSettled){ state.finalSettled=true;
-    cutin('ui3/finalsettle',null,'運命の<br>最終決算！',0,true,false,{big:1,dur:2400,fb:'cuts/settle'}); doSettle(true); richCheck(); state.phase='settle'; commit(); setTimeout(endGame,9000); return; }
+    cutin('ui3/finalsettle',null,'運命の<br>最終決算！',0,true,false,{big:1,dur:2400,fb:'cuts/settle'}); doSettle(true); richCheck(); state.phase='settle'; waitSettle(endGame,SETTLE_SHOW); commit(); return; }
   if(state.goalsDone>=state.goalN) return endGame();
   titleCheck(); richCheck();
   rankWatch();
@@ -1071,11 +1077,11 @@ function endTurn(){
   // 全員が1周したら1ヶ月進む
   let settled=false; if(i<=state.cur){ state.month++; seasonChange(); if(state.month%SETTLE_EVERY===0){ doSettle(); settled=true; richCheck(); } else makeNews(); }
   const go=()=>{ if(state.pendingRoulette) doRoulette(()=>beginTurn(i)); else beginTurn(i); };
-  if(settled){ state.phase='settle'; commit(); afterCuts(go,6500); }
+  if(settled){ state.phase='settle'; waitSettle(go,SETTLE_SHOW); commit(); }
   else afterCuts(go,0);
 }
 function doSettle(fin){
-  const rows=state.players.map(p=>{ const inc=income(p); p.money+=inc; return {id:p.id,n:p.name,c:p.color,inc,m:p.money,a:assets(p)}; }).sort((a,b)=>b.a-a.a);
+  const rows=state.players.map(p=>{ const inc=income(p); p.money+=inc; const base=p.setBase??START_MONEY; const d=p.money-base; p.setBase=p.money; return {id:p.id,n:p.name,c:p.color,inc,d,m:p.money,a:assets(p)}; }).sort((a,b)=>b.a-a.a);
   state.settle={seq:(state.settle?.seq||0)+1,month:state.month,rows,fin:!!fin}; if(!fin) cutin('settle',null,`${state.month}ヶ月目の決算！`,0,true); state.news=null;
   state.msg=`📊 ${state.month}ヶ月目の決算！`;
 }
@@ -1292,6 +1298,7 @@ function resumeHost(d){ isHost=true; myId='g_'+MY_TOK; state=d.state; roomCode=d
   if(roomCode){ peer=new Peer(PREFIX+roomCode,peerOpts()); bindHostPeer(); keepAwake(); }
   addChat('🔁','#888','ホストがゲームを再開しました'); hostNotice(`👑 ${esc((P(myId)||{}).name||'ホスト')} がゲームを再開しました`);
   if(state.phase==='lobby'){ render(); return; }
+  if(state.phase==='settle' && state.finalSettled){ render(); return endGame(); }
   const i=state.cur; if(state.pendingRoulette) doRoulette(()=>beginTurn(i)); else beginTurn(i); }
 
 // ===================== 画面（タイトル・待機室） =====================
@@ -1399,8 +1406,9 @@ function render(){
   if(state.sideNote && state.sideNote.seq!==lastSideNote){ lastSideNote=state.sideNote.seq; const T=$('ticker'), K=T.querySelector('.tk'); const sn=state.sideNote;
     K.innerHTML=`🤫 こっそり正解！　`+sn.items.map(it=>`<b style="background:${it.c}">${esc(it.n)}</b>`).join(' ')+`　<span class="pz">各 +${yen(sn.prize)} ゲット！</span>`;
     T.classList.remove('hidden'); K.classList.remove('run'); void K.offsetWidth; K.classList.add('run'); clearTimeout(T._tm); T._tm=setTimeout(()=>T.classList.add('hidden'),7200); SFX.play('coin'); }
+  const hadCut=lastCutId!==null && state.cutin && state.cutin.items.some(it=>it.id>lastCutId && it.img && !it.pause);
   feedCutins(state.cutin);
-  if(state.toast && state.toast.seq!==lastToastSeq){ lastToastSeq=state.toast.seq; { const amP=!!P(myId); const vis=(state.toast.items||[]).map(it=>it.t); if(vis.length) showToast(vis.join('<br>')); } }
+  if(state.toast && state.toast.seq!==lastToastSeq){ lastToastSeq=state.toast.seq; { const vis=(state.toast.items||[]).map(it=>it.t); if(vis.length && !hadCut) showToast(vis.join('<br>')); } }
   if(state.phase==='end'){ $('toast').classList.remove('show'); setTimeout(showResult,cutBusy?1800:300); }
   renderModal(myTurn);
   renderChat();
@@ -1561,25 +1569,27 @@ const IMG_MISS=new Set();
 const UI3=['t_'+'ramen','b_gift','s_spring','s_summer','s_autumn','s_winter','news_good','news_bad','lastdest','rich2','rich5','rich10','finalsettle'];
 ['ramen','onsen','cafe','sushi','soba','sweets','craft','sake','farm','meat','castle','port','build'].map(k=>'t_'+k).concat(UI3.slice(1)).forEach(k=>{ const im=new Image(); im.onerror=()=>IMG_MISS.add('ui3/'+k); im.src='ui3/'+k+'.webp'; });
 function cimg(it){ let i=it.img; if(IMG_MISS.has(i)&&it.fb) i=it.fb; return (i.includes('/')?i:'cuts/'+i)+'.webp'; }
-function playMini(it){ cutSound(it); const el=$('minicut'); const a=it.amt? (it.amt>0?'+':'−')+yenS(Math.abs(it.amt)) : '';
+function amtTxt(it,f){ if(!it.amt) return ''; return (it.asset?'資産':'')+(it.amt>0?'+':'−')+f(Math.abs(it.amt)); }
+function playMini(it){ cutSound(it); const el=$('minicut'); const a=amtTxt(it,yenS);
   el.innerHTML=`<img src="${cimg(it)}" alt=""><div class="mt">${it.who?`<span class="mw" style="background:${it.col}">${esc(it.who)}</span>`:''}<div class="mtt">${it.ttl.replace(/<br>/g,' ')}</div></div>${a?`<div class="ma ${it.amt>0?'p':'m'}">${a}</div>`:''}`;
   el.className=it.good?'good':'bad'; void el.offsetWidth; el.classList.add('on');
   setTimeout(()=>{ el.classList.add('out'); setTimeout(playCut,180); },cutQ.length>2?520:820); }
-function playCut(){ const el=$('cutin'); const it=cutQ.shift();
+function hideToastNow(){ const t=$('toast'); if(!toastOn) return; clearTimeout(toastTm); t.classList.remove('show'); toastOn=false; }
+function playCut(){ const el=$('cutin'); const it=cutQ.shift(); if(it && !it.pause) hideToastNow();
   if(it && it.turn){ const tp=P(it.turn); cutBusy=true; el.className='hidden'; $('minicut').className='hidden'; if(tp) showTurnCut(tp); return setTimeout(playCut,tp?1700:0); }
   if(it && it.pause){ cutBusy=true; el.className='hidden'; $('minicut').className='hidden'; return setTimeout(playCut,it.pause); }
   if(it && it.big){ $('minicut').className='hidden'; return playBig(it); }
-  if(it && SMALL_CUT.has(it.img)){ el.className='hidden'; cutBusy=true; return playMini(it); }
+  if(it && (SMALL_CUT.has(it.img)||it.mini)){ el.className='hidden'; cutBusy=true; return playMini(it); }
   $('minicut').className='hidden';
   if(!it){ cutBusy=false; el.className='hidden'; pumpToast(); return; }
-  cutBusy=true; cutSound(it); const a=it.amt? (it.amt>0?'+':'−')+yenS(Math.abs(it.amt)) : '';
+  cutBusy=true; cutSound(it); const a=amtTxt(it,yenS);
   el.innerHTML=`<div class="band"></div><div class="ccard"><img src="${cimg(it)}" alt=""><div class="txt">${it.who?`<span class="who" style="background:${it.col}">${esc(it.who)}</span>`:''}<div class="ttl">${it.ttl}</div>${a?`<div class="amt">${a}</div>`:''}</div></div>`;
   el.className=it.good?'good':'bad'; void el.offsetWidth; el.classList.add('on');
   if(!it.good){ const g=$('game'); g.classList.remove('shake'); void g.offsetWidth; g.classList.add('shake'); }
   const dur=it.dur||(cutQ.length>2?1100:1600);
   setTimeout(()=>{ el.classList.add('out'); setTimeout(playCut,330); },dur);
 }
-function playBig(it){ const el=$('cutin'); cutBusy=true; cutSound(it); const a=it.amt? (it.amt>0?'+':'−')+yen(Math.abs(it.amt)) : '';
+function playBig(it){ const el=$('cutin'); cutBusy=true; cutSound(it); const a=amtTxt(it,yen);
   el.innerHTML=`<div class="bigbg"></div><div class="bigc"><div class="bimgw"><img src="${cimg(it)}" alt="">${it.ov&&a?`<div class="bov">${a}</div>`:''}</div>
     <div class="btxt">${it.who?`<span class="who" style="background:${it.col}">${esc(it.who)}</span>`:''}<div class="bttl">${it.ttl}</div>${a&&!it.ov?`<div class="amt">${a}</div>`:''}</div></div>`;
   el.className='big good'; void el.offsetWidth; el.classList.add('on');
@@ -1625,8 +1635,8 @@ function pumpToast(){ if(toastOn||!toastQ.length) return; const ph=state&&state.
 setInterval(()=>pumpToast(),400);
 
 function settleHTML(s){ let html=`<div class="mhero" style="background-image:url(ui/settlebg.webp)"><span>${s.fin?'🔥 運命の最終決算':`📊 ${s.month}ヶ月目 決算`}</span></div>
-      <table class="stb"><thead><tr><th></th><th>名前</th><th>収支</th><th>所持金</th><th>総資産</th></tr></thead><tbody>`+s.rows.map((r,i)=>{ const pp=state.players.find(x=>x.id===r.id)||state.players.find(x=>x.name===r.n);
-        return `<tr class="${i?'':'top'}"><td class="no">${['🥇','🥈','🥉'][i]||(i+1)}</td><td class="nm"><img class="rkic" src="${pp?iconOf(pp):'ui/icon0.webp'}" style="border-color:${r.c}"><span>${esc(r.n)}</span></td><td class="inc">+${yenS(r.inc)}</td><td class="${(r.m??0)<0?'neg':''}">${r.m!=null?yenS(r.m):'-'}</td><td class="tot">${r.a!=null?yenS(r.a):'-'}</td></tr>`; }).join('')+`</tbody></table><div class="sub">総資産＝所持金＋持っている物件の価格</div>`;
+      <table class="stb"><thead><tr><th></th><th>名前</th><th>収益</th><th>収支</th><th>所持金</th><th>総資産</th></tr></thead><tbody>`+s.rows.map((r,i)=>{ const pp=state.players.find(x=>x.id===r.id)||state.players.find(x=>x.name===r.n);
+        return `<tr class="${i?'':'top'}"><td class="no">${['🥇','🥈','🥉'][i]||(i+1)}</td><td class="nm"><img class="rkic" src="${pp?iconOf(pp):'ui/icon0.webp'}" style="border-color:${r.c}"><span>${esc(r.n)}</span></td><td class="inc">+${yenS(r.inc)}</td><td class="${(r.d??0)<0?'neg':'inc'}">${r.d==null?'-':(r.d<0?'−':'+')+yenS(Math.abs(r.d))}</td><td class="${(r.m??0)<0?'neg':''}">${r.m!=null?yenS(r.m):'-'}</td><td class="tot">${r.a!=null?yenS(r.a):'-'}</td></tr>`; }).join('')+`</tbody></table><div class="sub">収益＝物件からの収入／収支＝前回の決算からの所持金の増減（通行料・イベント・${BINBO_NAME}・買収なども含む）<br>総資産＝所持金＋持っている物件の価格</div>`;
   return html; }
 function openSetView(){ const V=$('setView'); if(!state||!state.settle){ showToast('📊 まだ決算はありません'); return; }
   $('svc').innerHTML=settleHTML(state.settle)+`<div class="stack"><button class="btn gray" id="svClose">閉じる</button></div>`; V.className=''; $('svClose').onclick=()=>V.className='hidden'; V.onclick=e=>{ if(e.target===V) V.className='hidden'; }; }
@@ -1694,7 +1704,9 @@ function renderModal(myTurn){
        : ph==='stealroll' ? `<div class="sub">🎲 サイコロを振っています…</div>`
        : (mine?`<div class="stack"><button class="btn gray" data-endbuy="1">買い取らずに終える</button></div>`:`<div class="sub">${esc(p.name)} がどれを買い取るか検討中…</div>`));
   } else if(state.phase==='settle' && state.settle){
-    center=true; html=settleHTML(state.settle);
+    center=true; html=settleHTML(state.settle); const me=P(myId), okd=(state.settleOk||[]).includes(myId);
+    if(me && !me.cpu) html+=`<div class="stack"><button class="btn" data-settleok="1" ${okd?'disabled':''}>${okd?'ほかの人を待っています…':'OK（次へ）'}</button></div>`;
+    html+=`<div class="sub">全員がOKを押すか、しばらくすると自動で次へ進みます</div>`;
   } else if(state.phase==='end' && state.result && false){
     center=true;
     html=`<h2>🏆 最終結果</h2>`+state.result.map((r,i)=>`<div class="rk"><span class="no">${['🥇','🥈','🥉'][i]||(i+1)}</span><div><div>${esc(r.n)}</div><div class="sub" style="text-align:left;margin:0">目的地${r.goal}回・物件${r.props}・独占${r.mono}</div></div><span class="v">${yen(r.a)}</span></div>`).join('')+
@@ -1706,6 +1718,7 @@ function renderModal(myTurn){
     C.querySelectorAll('[data-ans]').forEach(b=>b.onclick=()=>sendAct('answer',+b.dataset.ans));
     C.querySelectorAll('[data-buy]').forEach(b=>b.onclick=()=>sendAct('buy',+b.dataset.buy));
     C.querySelectorAll('[data-endbuy]').forEach(b=>b.onclick=()=>sendAct('endbuy'));
+    C.querySelectorAll('[data-settleok]').forEach(b=>b.onclick=()=>{ b.disabled=true; sendAct('settleok'); });
     C.querySelectorAll('[data-repopen]').forEach(b=>b.onclick=()=>{ repOpen=state.quiz&&state.quiz.id; render(); });
     C.querySelectorAll('[data-rep]').forEach(b=>b.onclick=()=>{ reportQuiz(state.quiz,+b.dataset.rep); render(); });
     C.querySelectorAll('[data-cuse]').forEach(b=>b.onclick=()=>{ const v={i:cardPick.i,t:b.dataset.cuse}; cardPick=null; sendAct('card',v); render(); });
