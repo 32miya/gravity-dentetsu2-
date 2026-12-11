@@ -548,7 +548,7 @@ const CARDS={
   oharai:{n:'おはらいカード',ic:'🧹',price:3000,d:'取りついたグラ廃神を、目的地から一番遠い他の人に飛ばす'},
   fifty:{n:'50：50カード',ic:'✌️',price:3000,d:'使った人が挑戦するクイズ3回分、自分だけ2択になる'},
   omamori:{n:'お守りカード',ic:'🧿',price:1500,d:'持っているだけで次の🔴マスを1回無効',passive:true}};
-const CARD_KEYS=Object.keys(CARDS), CARD_MAX=5, FIFTY_N=3; // 50：50カードの効果回数
+const CARD_KEYS=Object.keys(CARDS), CARD_MAX=8, FIFTY_N=3; // 50：50カードの効果回数
 // 資産順位（0=トップ）。下位ほどカードが安い：トップ100%→最下位50%
 function rankOf(p){ const L=state.players.slice().sort((a,b)=>assets(b)-assets(a)); return L.indexOf(p); }
 function isLast(p){ return state.players.length>1 && rankOf(p)===state.players.length-1; }
