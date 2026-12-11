@@ -554,6 +554,7 @@ function rankOf(p){ const L=state.players.slice().sort((a,b)=>assets(b)-assets(a
 function isLast(p){ return state.players.length>1 && rankOf(p)===state.players.length-1; }
 function cardRate(p){ const n=state.players.length; return n<2?1:1-0.5*rankOf(p)/(n-1); }
 function cardPrice(p,k){ return Math.round(CARDS[k].price*cardRate(p)/100)*100; }
+const AWARD_MIN=10000, AWARD_RATE=0.1; // 各賞の賞金（万円）：平均総資産の1割、最低1億円
 const SIDE_PRIZE=100; // こっそり回答の賞金（万円）×難易度×景気
 // 景気：全員の平均総資産に合わせて、イベントの収支・到着ボーナス・通行料・賞金が大きくなる（物件とカードの値段は固定）
 function econ(){ if(!state||!state.players||!state.players.length) return 1; const L=state.players.filter(p=>!p.finished); const av=(L.length?L:state.players).reduce((a,p)=>a+Math.max(0,assets(p)),0)/Math.max(1,(L.length?L:state.players).length);
@@ -1125,10 +1126,18 @@ function endGame(){
   clearTimeout(quizTimer);
   state.phase='end';
   const rows=state.players.map(p=>({id:p.id,n:p.name,c:p.color,a:assets(p),m:p.money,props:Object.values(state.owners).filter(o=>o===p.id).length,
-    mono:ST.filter(s=>monopolist(s.i)===p.id).length, goal:p.arrivals||0, ok:p.correct||0, red:p.reds||0}));
+    mono:ST.filter(s=>monopolist(s.i)===p.id).length, goal:p.arrivals||0, ok:p.correct||0, red:p.reds||0, prize:0, a0:assets(p)}));
+  // 各賞の賞金：平均総資産の1割（最低1億円）。同点は山分け。貧乏神賞は残念賞として半額。賞金は所持金に入り、最終順位に影響する
+  const avg=rows.reduce((t,r)=>t+Math.max(0,r.a),0)/Math.max(1,rows.length);
+  const PRIZE=Math.max(AWARD_MIN, Math.round(avg*AWARD_RATE/1000)*1000);
+  const best=(k,lbl,img,unit,rate)=>{ const m=Math.max(...rows.map(r=>r[k])); if(m<=0) return null; const w=rows.filter(r=>r[k]===m);
+    const each=rate?Math.round(PRIZE*rate/w.length/100)*100:0;
+    if(each) w.forEach(r=>{ r.prize+=each; const pl=P(r.id); if(pl) pl.money+=each; });
+    return {lbl,img,who:w.map(r=>r.n).join('・'),c:w[0].c,v:(k==='a'?yen(m):m+unit)+(each?`　賞金 +${yen(each)}${w.length>1?'（山分け）':''}`:''),prize:each}; };
+  const aw=[best('props','🏢 物件王賞','aw_prop','件',1),best('goal','🎯 一番乗り賞','aw_goal','回',1),best('ok','🧠 クイズ王賞','aw_quiz','問',1),best('red','💸 貧乏神賞','aw_poor','回',0.5)];
+  rows.forEach(r=>{ const pl=P(r.id); r.a=pl?assets(pl):r.a; r.m=pl?pl.money:r.m; });
   rows.sort((a,b)=>b.a-a.a); state.result=rows;
-  const best=(k,lbl,img,unit)=>{ const m=Math.max(...rows.map(r=>r[k])); if(m<=0) return null; const w=rows.filter(r=>r[k]===m); return {lbl,img,who:w.map(r=>r.n).join('・'),c:w[0].c,v:k==='a'?yen(m):m+unit}; };
-  state.awards=[best('a','💰 大富豪賞','aw_rich',''),best('props','🏢 物件王賞','aw_prop','件'),best('goal','🎯 一番乗り賞','aw_goal','回'),best('ok','🧠 クイズ王賞','aw_quiz','問'),best('red','💸 貧乏神賞','aw_poor','回')].filter(Boolean);
+  state.awards=[best('a','💰 大富豪賞','aw_rich','',0),...aw].filter(Boolean);
   state.msg=`🏆 ${rows[0].n} の勝利！`; commit();
 }
 // CPU
@@ -1646,7 +1655,7 @@ function showResult(){
   const conf=()=>{ for(let k=0;k<60;k++){ const c=document.createElement('div'); c.className='conf'; c.style.left=Math.random()*100+'vw'; c.style.background=['#ffd84a','#e8402f','#2f7de8','#2fb34a','#fff','#e04d9b'][k%6]; c.style.animationDuration=(2+Math.random()*2.5)+'s'; c.style.animationDelay=Math.random()*1.2+'s'; R.appendChild(c); } };
   const final=()=>{ resTm.forEach(clearTimeout); R.onclick=null;
     R.innerHTML=`<div class="final"><h2>🏆 最終結果</h2>`+rows.map((r,i)=>{ const im=rkImg(i);
-      return `<div class="row ${i?'':'first'}">${im?`<img class="th" src="ui/${im}.webp">`:`<span class="no">${i+1}</span>`}<img class="ic" src="${iconOf(pOf(r))}" style="border-color:${r.c}"><div><div class="nm">${i+1}位 ${esc(r.n)}</div><div class="st">目的地${r.goal}回・物件${r.props}件・独占${r.mono}・正解${r.ok||0}問</div></div><span class="v">${yen(r.a)}</span></div>`; }).join('')+
+      return `<div class="row ${i?'':'first'}">${im?`<img class="th" src="ui/${im}.webp">`:`<span class="no">${i+1}</span>`}<img class="ic" src="${iconOf(pOf(r))}" style="border-color:${r.c}"><div><div class="nm">${i+1}位 ${esc(r.n)}</div><div class="st">目的地${r.goal}回・物件${r.props}件・独占${r.mono}・正解${r.ok||0}問${r.prize?`・<b>賞金+${yen(r.prize)}</b>`:''}</div></div><span class="v">${yen(r.a)}</span></div>`; }).join('')+
       `<div class="aw">`+(state.awards||[]).map(a=>`<div class="awc"><img src="ui/${a.img}.webp"><div><b>${a.lbl}</b><span style="color:${a.c};font-weight:bold">${esc(a.who)}</span><br><span>${a.v}</span></div></div>`).join('')+`</div>`+
       `<div class="stack" style="width:min(96vw,460px);margin-top:16px"><button class="btn" onclick="location.href=location.pathname">タイトルへ</button></div></div>`;
     conf(); };
@@ -1654,11 +1663,11 @@ function showResult(){
   R.innerHTML=`<div class="stage"><div class="endwrap"><img class="endimg" src="ui/endband.webp"><div class="endtxt">ゲーム終了！</div></div><div class="rknm" style="background:#2b2420;margin-top:14px">おつかれさまでした</div></div><div class="skip">タップでスキップ ▶</div>`;
   let t=2600;
   const aws=(state.awards||[]).filter(a=>a.img!=='aw_rich');
-  if(aws.length){ later(t,()=>{ SFX.play('turn'); R.innerHTML=`<div class="stage"><div class="rkno">🏅 各賞の発表！</div></div><div class="skip">タップでスキップ ▶</div>`; }); t+=1600;
+  if(aws.length){ later(t,()=>{ SFX.play('turn'); R.innerHTML=`<div class="stage"><div class="rkno">🏅 各賞の発表！</div><div class="rknm" style="background:#2b2420">賞金で順位が変わるかも！</div></div><div class="skip">タップでスキップ ▶</div>`; }); t+=1600;
     aws.forEach(a=>{ later(t,()=>{ SFX.play('good'); R.innerHTML=`<div class="stage"><img class="rkimg" src="ui/${a.img}.webp"><div class="rkno">${a.lbl}</div><div class="rknm" style="background:${a.c}">${esc(a.who)}</div><div class="rkas">${a.v}</div></div><div class="skip">タップでスキップ ▶</div>`; }); t+=2800; }); }
   later(t,()=>{ SFX.play('turn'); R.innerHTML=`<div class="stage"><div class="rkno">🏆 いよいよ順位発表！</div><div class="rknm" style="background:#2b2420">最下位から発表します</div></div><div class="skip">タップでスキップ ▶</div>`; }); t+=2000;
   for(let i=n-1;i>=0;i--){ const r=rows[i], im=rkImg(i);
-    later(t,()=>{ SFX.play(i===0?'fanfare':'land'); R.innerHTML=`<div class="stage">${im?`<img class="rkimg" src="ui/${im}.webp">`:''}<div class="rkno">第${i+1}位</div><div class="rknm" style="background:${r.c}">${esc(r.n)}</div><div class="rkas">${yen(r.a)}</div></div><div class="skip">タップでスキップ ▶</div>`; if(i===0) conf(); });
+    later(t,()=>{ SFX.play(i===0?'fanfare':'land'); R.innerHTML=`<div class="stage">${im?`<img class="rkimg" src="ui/${im}.webp">`:''}<div class="rkno">第${i+1}位</div><div class="rknm" style="background:${r.c}">${esc(r.n)}</div><div class="rkas">${yen(r.a)}</div>${r.prize?`<div class="rknm" style="background:#2b2420;font-size:14px">賞金 +${yen(r.prize)} 込み</div>`:''}</div><div class="skip">タップでスキップ ▶</div>`; if(i===0) conf(); });
     t+= i===0?3200:1800; }
   later(t,final);
 }
