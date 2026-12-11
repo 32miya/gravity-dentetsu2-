@@ -275,6 +275,8 @@ button{font-family:inherit;cursor:pointer;border:0}
 .tgl{display:flex;align-items:center;gap:8px;justify-content:center;font-size:15px;background:#fff;border-radius:10px;padding:8px}
 .tgl input{width:20px;height:20px}
 #qinfo{font-size:13px;color:#555;margin-top:8px}
+.qstat{font-size:12px;color:#666;text-align:center;margin:4px 0}
+#qstatBtn{background:none;border:0;color:#2a7;text-decoration:underline;font-size:13px;cursor:pointer;margin-top:4px}
 .filebtn{font-size:13px;color:#7a5040;text-decoration:underline;cursor:pointer;display:inline-block;margin-top:4px}
 .howto{text-align:left;font-size:13px;line-height:1.6;color:#555;background:#fff;border-radius:10px;padding:8px 10px;margin-top:10px}
 #err{color:#d22;font-size:14px;min-height:1em}
@@ -588,13 +590,13 @@ const GENRES=[null,{i:'🍜',n:'グルメ・名所・祭り'},{i:'💋',n:'恋�
 const QPOOL=[]; const QIDS=new Set(); let qLoadInfo={files:[],bad:0,dup:0};
 function qhash(s){ let h=0x811c9dc5; for(let i=0;i<s.length;i++){ h^=s.charCodeAt(i); h=Math.imul(h,16777619)>>>0; } return h.toString(36); }
 function addQuestions(list,src){
-  let ok=0;
+  let ok=0; const fileU=(list&&!Array.isArray(list)&&list.updated)||'';
   for(const x of (Array.isArray(list)?list:(list&&list.questions)||[])){
     const g=+x.g, q=String(x.q||'').trim(), a=String(x.a||'').trim(), w=(x.w||[]).map(s=>String(s).trim()).filter(Boolean);
     if(!(g>=1&&g<=6) || !q || !a || w.length<3 || w.slice(0,3).includes(a)){ qLoadInfo.bad++; continue; }
     const id=qhash(q+'|'+a); if(QIDS.has(id)){ qLoadInfo.dup++; continue; }
     QIDS.add(id); const st=x.st&&IDX[x.st]!=null?IDX[x.st]:-1;
-    QPOOL.push({id,g,st,q,a,w:w.slice(0,3)}); ok++;
+    QPOOL.push({id,g,st,q,a,w:w.slice(0,3),u:String(x.u||fileU||'')}); ok++;
   }
   if(src) qLoadInfo.files.push(`${src}(${ok})`);
   return ok;
@@ -614,8 +616,37 @@ function genreCount(){ const c=[0,0,0,0,0,0,0]; QPOOL.forEach(q=>c[q.g]++); retu
 function showQInfo(){
   const c=genreCount(); const el=$('qinfo'); if(!el) return;
   el.innerHTML=`📚 問題 ${QPOOL.length}問　`+[1,2,3,4,5,6].map(g=>`${GENRES[g].i}${c[g]}`).join(' ')+
-    (qLoadInfo.bad||qLoadInfo.dup?`<br><small>不正な形式 ${qLoadInfo.bad}件・重複 ${qLoadInfo.dup}件をスキップ</small>`:'');
+    (qLoadInfo.bad||qLoadInfo.dup?`<br><small>不正な形式 ${qLoadInfo.bad}件・重複 ${qLoadInfo.dup}件をスキップ</small>`:'')+
+    (()=>{ const L=Object.values(QSTAT); if(!L.length) return ''; const ans=L.reduce((t,x)=>t+x.a,0); const fl=Object.keys(QSTAT).filter(qFlag).length;
+      return `<br><small>📊 この端末の集計：出題 ${L.length}問・回答 ${ans}回${fl?`・要見直し ${fl}問`:''}</small><br><button id="qstatBtn">📥 問題の成績を書き出す</button>`; })();
+  const b=$('qstatBtn'); if(b) b.onclick=exportQStat;
 }
+// ---- 問題ごとの成績（ホスト端末に保存）----
+// QSTAT[問題id]={n:出題回数, a:回答数, k:正解数, r:難易度レート, t:最終出題日}
+// 難易度レートはイロレーティング方式：回答した人の実力レート（PRATE）と比べて更新するので、
+// 「強い人が正解した」「弱い人が間違えた」だけでは問題の難易度はあまり動かない（実力差と問題の難しさを分けて測る）。
+const QS_KEY='gdt2_qstat', PR_KEY='gdt2_prate', QS_MIN=5;
+let QSTAT={}, PRATE={}; try{ QSTAT=JSON.parse(localStorage.getItem(QS_KEY)||'{}'); PRATE=JSON.parse(localStorage.getItem(PR_KEY)||'{}'); }catch(e){}
+function saveQStat(){ try{ localStorage.setItem(QS_KEY,JSON.stringify(QSTAT)); localStorage.setItem(PR_KEY,JSON.stringify(PRATE)); }catch(e){} }
+function qsOf(id){ return QSTAT[id]||(QSTAT[id]={n:0,a:0,k:0,r:1500}); }
+function rkey(x){ return x.id&&String(x.id).startsWith('g_')?x.id:'n_'+x.name; }
+function qLevel(s){ if(!s||s.a<QS_MIN) return null; return s.r<1400?'初級':s.r>1600?'上級':'中級'; }
+function qRate(s){ return s&&s.a?Math.round(s.k/s.a*100):null; }
+// 平均的な人（レート1500）の正答見込みが9割超＝簡単すぎ、1割未満＝難しすぎ（答えの誤りの可能性も）
+function qFlag(id){ const s=QSTAT[id]; if(!s||s.a<8) return ''; const e=1/(1+Math.pow(10,(s.r-1500)/400)); return e>0.9?'easy':e<0.1?'hard':''; }
+function recordQuiz(q){ if(!q||!q.qid) return; const s=qsOf(q.qid); s.n++; s.t=new Date().toISOString().slice(0,10); const cp=curP();
+  active().forEach(x=>{ if(x.cpu) return; const a=q.answers[x.id]; if(!a&&x!==cp) return; // こっそり回答は答えた人だけ数える
+    const ok=a&&a.c===q.ans?1:0;
+    if(x===cp&&q.hint.includes(x.id)){ s.a++; s.k+=ok; return; } // 2択に絞られた回答は正答率には数えるが、難易度レートは動かさない
+    const k=rkey(x), pr=PRATE[k]??1500, E=1/(1+Math.pow(10,(s.r-pr)/400));
+    s.r=Math.round((s.r+(s.a<10?32:16)*(E-ok))*10)/10; PRATE[k]=Math.round((pr+16*(ok-E))*10)/10;
+    s.a++; s.k+=ok; });
+  q.stat={a:s.a,k:s.k,lv:qLevel(s),n:s.n}; saveQStat(); }
+function exportQStat(){ const byId={}; QPOOL.forEach(q=>byId[q.id]=q);
+  const rows=Object.entries(QSTAT).filter(([id])=>byId[id]).map(([id,s])=>{ const q=byId[id]; return {g:q.g,st:q.st<0?'':ST[q.st].n,q:q.q,a:q.a,u:q.u,出題回数:s.n,回答数:s.a,正解数:s.k,正答率:qRate(s),難易度:qLevel(s)||'データ不足',難易度レート:s.r,判定:qFlag(id)==='easy'?'簡単すぎ':qFlag(id)==='hard'?'難しすぎ（答えの確認推奨）':'',最終出題日:s.t}; })
+    .sort((x,y)=>y.回答数-x.回答数);
+  const blob=new Blob([JSON.stringify({exported:new Date().toISOString(),questions:rows},null,1)],{type:'application/json'});
+  const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='gdt2_quiz_stats.json'; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },1000); }
 // 出題済み記録（ホスト端末に保存し、全問出るまで重複させない）
 let SEEN=new Set(); try{ SEEN=new Set(JSON.parse(localStorage.getItem('gdt2seen')||'[]')); }catch(e){}
 function saveSeen(){ try{ localStorage.setItem('gdt2seen',JSON.stringify([...SEEN])); }catch(e){} }
@@ -849,7 +880,9 @@ function pickQ(target,g){
   // 行き先の駅 → 近くの駅 → 全国共通 の順に優先
   const DT=bfs(target); const score=q=>q.st===target?0:q.st<0?4:Math.min(4,DT[q.st]/6)+0.5;
   let best=Infinity; for(const q of free) best=Math.min(best,score(q));
-  const c=free.filter(q=>score(q)<=best+1.5);
+  let c=free.filter(q=>score(q)<=best+1.5);
+  { const ok=c.filter(q=>!qFlag(q.id)); if(ok.length) c=ok; }
+  { const n=q=>(QSTAT[q.id]?.n||0), mn=Math.min(...c.map(n)); const few=c.filter(q=>n(q)<=mn); if(few.length) c=few; }
   const q=c[Math.floor(Math.random()*c.length)];
   state.usedQ=(state.usedQ||[]).concat(q.id); SEEN.add(q.id); saveSeen();
   return q;
@@ -864,7 +897,7 @@ function startQuiz(){
   const choices=shuffle(src.slice(1)), ans=choices.indexOf(src[1]);
   const removed=shuffle([0,1,2,3].filter(i=>i!==ans)).slice(0,2);
   state.quizSeq=(state.quizSeq||0)+1;
-  state.quiz={id:state.quizSeq,q:src[0],choices,ans,st:st.n,d,lv,limit:QUIZ_SEC,answers:{},order:0,
+  state.quiz={id:state.quizSeq,qid:pq.id,q:src[0],choices,ans,st:st.n,d,lv,limit:QUIZ_SEC,answers:{},order:0,
     hint:(p.lucky||p.fifty>0)?[p.id]:[],hw:(!p.lucky&&p.fifty>0)?'fifty':'lucky',fl:(!p.lucky&&p.fifty>0)?p.fifty-1:0,removed,revealed:false,sp:sidePrize(lv),t0:Date.now()};
   if(!p.lucky && p.fifty>0) p.fifty--;
   state.phase='quiz'; state.msg=`【${st.n}の${GENRES[lv].i}${GENRES[lv].n}】${p.name} が挑戦！`;
@@ -881,7 +914,7 @@ const SIDE_MIN=12000;
 function revealWait(q){ const cp=curP(); const wait=active().some(x=>x!==cp&&!x.cpu&&!x.away&&!q.answers[x.id]);
   return wait? Math.max(700, (q.t0||0)+SIDE_MIN-Date.now()) : 700; }
 function revealQuiz(){
-  const q=state.quiz; if(!q||q.revealed||state.phase!=='quiz') return; q.revealed=true;
+  const q=state.quiz; if(!q||q.revealed||state.phase!=='quiz') return; q.revealed=true; try{ recordQuiz(q); }catch(e){}
   const d=q.d, okN=[]; state.moves={};
   const p=curP(); { const a=q.answers[p.id]; const ok=!!a&&a.c===q.ans; p.lucky=!ok;
     let dd=d; if(ok && d>1 && seasonOf()==='winter' && regionOf(p.pos)==='hokkaido'){ dd=d-1; q.snow=1; }
@@ -1676,6 +1709,7 @@ function renderModal(myTurn){
     <div class="q">${esc(q.q)}</div>
     ${hint&&!rev?(q.hw==='fifty'?`<div class="hint">✌️ 50：50カードで2択に絞られています${q.fl>0?`（あと${q.fl}回）`:'（これで最後）'}</div>`:'<div class="hint">🍀 前回不正解だったので2択に絞られています</div>'):''}
     ${rev?`<div class="ansban">⭕ 正解は「<b>${esc(q.choices[q.ans])}</b>」</div>`:''}
+    ${rev&&q.stat&&q.stat.a?`<div class="qstat">📊 この問題の正答率 ${Math.round(q.stat.k/q.stat.a*100)}%（${q.stat.a}回答）・難易度 ${q.stat.lv||'集計中'}</div>`:''}
     <div class="choices ${rev?'rev':''}">${q.choices.map((c,i)=>{ const cut=hint&&q.removed.includes(i);
       const cls = rev ? (i===q.ans?'ok':(my&&my.c===i?'ng':(cut?'cut':''))) : ((my&&my.c===i)?'sel':(cut?'cut':''));
       return `<button data-ans="${i}" ${(!canAns||my||cut)?'disabled':''} class="${cls}">${rev&&i===q.ans?'<span class="mk">⭕</span>':rev&&cls==='ng'?'<span class="mk">❌</span>':''}${esc(c)}</button>`; }).join('')}</div>
