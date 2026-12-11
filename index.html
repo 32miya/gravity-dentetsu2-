@@ -544,9 +544,9 @@ const CARDS={
   yamawake:{n:'山分けカード',ic:'🤝',price:2500,d:'所持金トップの人から1割をもらう'},
   buttobi:{n:'ぶっとびカード',ic:'🌀',price:1500,d:'どこかの駅へワープする'},
   oharai:{n:'おはらいカード',ic:'🧹',price:3000,d:'取りついたグラ廃神を、目的地から一番遠い他の人に飛ばす'},
-  fifty:{n:'50：50カード',ic:'✌️',price:3000,d:'このターンのクイズが、使った人だけ2択になる'},
+  fifty:{n:'50：50カード',ic:'✌️',price:3000,d:'使った人が挑戦するクイズ3回分、自分だけ2択になる'},
   omamori:{n:'お守りカード',ic:'🧿',price:1500,d:'持っているだけで次の🔴マスを1回無効',passive:true}};
-const CARD_KEYS=Object.keys(CARDS), CARD_MAX=5;
+const CARD_KEYS=Object.keys(CARDS), CARD_MAX=5, FIFTY_N=3; // 50：50カードの効果回数
 // 資産順位（0=トップ）。下位ほどカードが安い：トップ100%→最下位50%
 function rankOf(p){ const L=state.players.slice().sort((a,b)=>assets(b)-assets(a)); return L.indexOf(p); }
 function isLast(p){ return state.players.length>1 && rankOf(p)===state.players.length-1; }
@@ -820,7 +820,7 @@ function useCard(p,v){ const i=v&&v.i, k=(p.cards||[])[i], c=CARDS[k]; if(!c||c.
   if(k==='oharai'){ if(!state.binbo||state.binbo.pid!==p.id) return; const D=DD(); const cand=active().filter(x=>x!==p); if(!cand.length) return; const far=Math.max(...cand.map(x=>D[x.pos]??0)); const t=cand.filter(x=>(D[x.pos]??0)===far)[0];
     state.binbo={pid:t.id,moved:true,acted:-1}; done(`${BINBO_NAME}を ${t.name} に飛ばした！`,'ui2/b_broom'); cutin('binbo/front',t,`${BINBO_NAME}が<br>飛んできた！`,0,false); return; }
   if(k==='kyuko'){ p.diceN=2; return done('サイコロ2個で進む'); }
-  if(k==='fifty'){ if(p.lucky||p.fifty) return; p.fifty=true; return done('このターンのクイズは自分だけ2択！'); }
+  if(k==='fifty'){ if(p.fifty>0) return; p.fifty=FIFTY_N; return done(`自分が挑戦するクイズ${FIFTY_N}回分、2択になる！`); }
   if(k==='tokkyu'){ p.diceN=3; return done('サイコロ3個で進む'); }
   if(k==='yamawake'){ const top=state.players.filter(x=>x!==p).sort((a,b)=>b.money-a.money)[0]; if(!top||top.money<=0) return;
     const amt=Math.round(top.money*0.1/100)*100; top.money-=amt; p.money+=amt; done(`${top.name} から ${yen(amt)} もらった`,null,amt); cutin('ui2/stolen',top,`${esc(p.name)}に<br>山分けされた！`,-amt,false); commit(); return; }
@@ -865,8 +865,8 @@ function startQuiz(){
   const removed=shuffle([0,1,2,3].filter(i=>i!==ans)).slice(0,2);
   state.quizSeq=(state.quizSeq||0)+1;
   state.quiz={id:state.quizSeq,q:src[0],choices,ans,st:st.n,d,lv,limit:QUIZ_SEC,answers:{},order:0,
-    hint:(p.lucky||p.fifty)?[p.id]:[],hw:p.fifty?'fifty':'lucky',removed,revealed:false,sp:sidePrize(lv),t0:Date.now()};
-  p.fifty=false;
+    hint:(p.lucky||p.fifty>0)?[p.id]:[],hw:(!p.lucky&&p.fifty>0)?'fifty':'lucky',fl:(!p.lucky&&p.fifty>0)?p.fifty-1:0,removed,revealed:false,sp:sidePrize(lv),t0:Date.now()};
+  if(!p.lucky && p.fifty>0) p.fifty--;
   state.phase='quiz'; state.msg=`【${st.n}の${GENRES[lv].i}${GENRES[lv].n}】${p.name} が挑戦！`;
   commit();
   clearTimeout(quizTimer); quizTimer=setTimeout(revealQuiz,QUIZ_SEC*1000+2500);
@@ -1108,7 +1108,7 @@ function cpuCards(p){ const cs=p.cards||[]; if(!cs.length||p.usedCard) return; c
   if(lead && lead.money>p.money*1.5 && tryUse('yamawake')) return;
   if(lead && assets(lead)>assets(p)*1.3 && tryUse('ashidome',lead.id)) return;
   if(cs.includes('baishu')){ let best=null; for(const key in state.owners){ const o=state.owners[key]; if(o===p.id||assets(P(o))<=assets(p)) continue; const [st,kk]=key.split('-').map(Number); const pr=ST[st].props[kk]; if(pr&&p.money-pr.price/2>=2000&&(!best||pr.price>best.pr.price)) best={key,pr}; } if(best&&tryUse('baishu',best.key)) return; }
-  if(!p.lucky && Math.random()<0.5 && tryUse('fifty')) return;
+  if(!(p.fifty>0) && Math.random()<0.5 && tryUse('fifty')) return;
   if(D>35 && tryUse('buttobi')) return; }
 function cpuCheck(){
   clearTimeout(cpuTimer);
@@ -1383,13 +1383,13 @@ function render(){
   if(false) $('plist').innerHTML=head+`<div class="strip">`+state.players.map((p,i)=>`<div class="pc ${i===state.cur&&state.phase!=='end'?'cur':''}"><span class="dot" style="background:${p.color}"></span><span class="nm">${esc(p.name)}</span><b class="${p.money<0?'neg':''}">${yenS(p.money)}</b></div>`).join('')+`</div>`;
   else $('plist').innerHTML=`<div class="head"><span>📅 ${state.month}ヶ月目（${calMonth()}月${SEASONS[seasonOf()].ic}）</span><span title="景気が上がるとイベントの収支・到着ボーナス・通行料が大きくなる">💹景気×${econ().toFixed(1)}</span><span>🏁 目的地 ${state.goalsDone}/${state.goalN}${isHost?` <button class="gbtn" data-goal="-1">−</button><button class="gbtn" data-goal="1">＋</button>`:''}</span><span>🎯 ${state.dest!=null?ST[state.dest].n:'？'}</span><span>決算まで${SETTLE_EVERY-(state.month%SETTLE_EVERY)}ヶ月</span></div>${state.news?`<div class="newsl ${state.news.good?'g':'b'}">📰 ${esc(state.news.eff)}（次の決算まで）</div>`:''}${Object.keys(state.titles||{}).length?`<div class="titl">${Object.entries(state.titles).map(([g,id])=>{ const q=P(id); return q?`<span style="background:${q.color}">${PG[g].ic}${PG[g].n}：${esc(q.name)}</span>`:''; }).join('')}</div>`:''}`
    state.players.map((p,i)=>`<div class="row ${i===state.cur&&state.phase!=='end'?'cur':''}"><img class="pic" src="${iconOf(p)}" style="border-color:${p.color}"><span class="nm">${p.away?'📶':p.cpu?'🤖':''}${esc(p.name)}${state.binbo&&state.binbo.pid===p.id?(state.binbo.king?'👑👾':'👾'):''}</span>
-   <span>${ST[p.pos].n}</span><span class="left">${state.dest!=null?'(あと'+DD()[p.pos]+')':''}</span>${p.rest?'🌀':''}${p.express?'🎫':''}${p.lucky?'🍀':''}${p.fifty?'✌️':''}
+   <span>${ST[p.pos].n}</span><span class="left">${state.dest!=null?'(あと'+DD()[p.pos]+')':''}</span>${p.rest?'🌀':''}${p.express?'🎫':''}${p.lucky?'🍀':''}${p.fifty>0?'✌️'+p.fifty:''}
    ${(p.cards||[]).length?`<span title="カード">🃏${p.cards.length}</span>`:''}<span class="mon ${p.money<0?'neg':''}">${yen(p.money)}</span></div>`).join('')+`<div class="more">タップで閉じる</div>`;
   // 行動ボタン
   const me=curP(); const myTurn=me && me.id===myId && !me.cpu;
   $('actBtn').classList.toggle('hidden', !(myTurn && state.phase==='roll') || !!cardPick);
   { const show=myTurn && state.phase==='roll' && (me.cards||[]).length && !cardPick; const B=$('cardBar'); B.classList.toggle('hidden',!show);
-    if(show){ B.innerHTML=`<div class="cdh">🃏 サイコロの前にカードを使える${me.usedCard?'（このターンは使用済み）':''}${me.diceN?`　🎲×${me.diceN}`:''}</div>`+me.cards.map((k,i)=>{ const c=CARDS[k]; return `<button class="cd" data-cd="${i}" ${(c.passive||me.usedCard||(k==='oharai'&&!(state.binbo&&state.binbo.pid===me.id))||(k==='fifty'&&(me.lucky||me.fifty)))?'disabled':''}><span class="ci">${c.ic}</span>${c.n.replace('カード','')}</button>`; }).join('');
+    if(show){ B.innerHTML=`<div class="cdh">🃏 サイコロの前にカードを使える${me.usedCard?'（このターンは使用済み）':''}${me.diceN?`　🎲×${me.diceN}`:''}</div>`+me.cards.map((k,i)=>{ const c=CARDS[k]; return `<button class="cd" data-cd="${i}" ${(c.passive||me.usedCard||(k==='oharai'&&!(state.binbo&&state.binbo.pid===me.id))||(k==='fifty'&&me.fifty>0))?'disabled':''}><span class="ci">${c.ic}</span>${c.n.replace('カード','')}</button>`; }).join('');
       B.querySelectorAll('[data-cd]').forEach(b=>b.onclick=()=>{ cardPick={i:+b.dataset.cd}; render(); }); } }
   $('actBtn').textContent = me&&me.express ? 'サイコロを振る（2個）' : 'サイコロを振る';
   // ターン切替で追従
@@ -1674,7 +1674,7 @@ function renderModal(myTurn){
     html=`<h2><span class="lv">🎲${q.lv}　Lv.${q.lv} ${'★'.repeat(q.lv)}${'☆'.repeat(6-q.lv)}</span>【${esc(q.st)}の${GENRES[q.lv].i}${GENRES[q.lv].n}】</h2>
     ${rev?'':`<div class="tbar"><div id="qfill"></div><span id="qtimer">${q.limit}</span></div>`}
     <div class="q">${esc(q.q)}</div>
-    ${hint&&!rev?(q.hw==='fifty'?'<div class="hint">✌️ 50：50カードで2択に絞られています</div>':'<div class="hint">🍀 前回不正解だったので2択に絞られています</div>'):''}
+    ${hint&&!rev?(q.hw==='fifty'?`<div class="hint">✌️ 50：50カードで2択に絞られています${q.fl>0?`（あと${q.fl}回）`:'（これで最後）'}</div>`:'<div class="hint">🍀 前回不正解だったので2択に絞られています</div>'):''}
     ${rev?`<div class="ansban">⭕ 正解は「<b>${esc(q.choices[q.ans])}</b>」</div>`:''}
     <div class="choices ${rev?'rev':''}">${q.choices.map((c,i)=>{ const cut=hint&&q.removed.includes(i);
       const cls = rev ? (i===q.ans?'ok':(my&&my.c===i?'ng':(cut?'cut':''))) : ((my&&my.c===i)?'sel':(cut?'cut':''));
